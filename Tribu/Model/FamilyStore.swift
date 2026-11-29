@@ -10,8 +10,9 @@ protocol FamilyRemote: AnyObject {
     func saveGrowth(_ point: GrowthPoint, personId: String)
     func saveDocument(_ entry: IdentityDocument, personId: String)
     func deleteDocument(_ documentId: String, personId: String)
-    func addShopping(name: String, quantity: String?, origin: String?)
+    func addShopping(name: String, quantity: String?, origin: String?, urgent: Bool)
     func setShopping(_ item: ShoppingItem, checked: Bool)
+    func setShoppingUrgent(_ item: ShoppingItem, urgent: Bool)
     func updateShoppingQuantity(_ item: ShoppingItem, quantity: String)
     func deleteShopping(_ itemIds: [String])
     func save(collection: String, id: String, data: [String: Any])
@@ -69,7 +70,13 @@ final class FamilyStore {
         return ListFormatter.localizedString(byJoining: list)
     }
 
-    var remainingShopping: [ShoppingItem] { shopping.filter { !$0.isChecked } }
+    /// Articles à prendre, les urgents d'abord.
+    var remainingShopping: [ShoppingItem] {
+        let left = shopping.filter { !$0.isChecked }
+        return left.filter(\.isUrgent) + left.filter { !$0.isUrgent }
+    }
+
+    var urgentShopping: [ShoppingItem] { shopping.filter { !$0.isChecked && $0.isUrgent } }
 
     // MARK: - Aujourd'hui
 
@@ -265,11 +272,19 @@ final class FamilyStore {
 
     // MARK: - Courses
 
-    func addShopping(name: String, quantity: String?, origin: String? = nil) {
+    func addShopping(name: String, quantity: String?, origin: String? = nil, urgent: Bool = false) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if let remote { remote.addShopping(name: trimmed, quantity: quantity, origin: origin); return }
-        shopping.insert(ShoppingItem(id: UUID().uuidString, name: trimmed, quantity: quantity, origin: origin), at: 0)
+        if urgent { post("a ajouté « \(trimmed) » en urgent aux courses", icon: "exclamationmark.circle") }
+        if let remote { remote.addShopping(name: trimmed, quantity: quantity, origin: origin, urgent: urgent); return }
+        shopping.insert(ShoppingItem(id: UUID().uuidString, name: trimmed, quantity: quantity, origin: origin, isUrgent: urgent), at: 0)
+    }
+
+    func setShoppingUrgent(_ item: ShoppingItem, urgent: Bool) {
+        if urgent { post("a marqué « \(item.name) » comme urgent", icon: "exclamationmark.circle") }
+        if let remote { remote.setShoppingUrgent(item, urgent: urgent); return }
+        guard let index = shopping.firstIndex(where: { $0.id == item.id }) else { return }
+        shopping[index].isUrgent = urgent
     }
 
     /// Ajoute des ingrédients en fusionnant avec les articles déjà sur la liste.
@@ -412,10 +427,11 @@ extension FamilyStore {
                 ShoppingItem(id: "s1", name: "Champignons de Paris", quantity: "400 g", origin: "Risotto"),
                 ShoppingItem(id: "s2", name: "Oignons", quantity: "3", origin: "Risotto + Chili"),
                 ShoppingItem(id: "s3", name: "Parmesan", quantity: "80 g", origin: "Risotto"),
-                ShoppingItem(id: "s4", name: "Lait demi-écrémé", quantity: "×2", origin: nil),
+                ShoppingItem(id: "s4", name: "Lait demi-écrémé", quantity: "×2", origin: nil, isUrgent: true),
                 ShoppingItem(id: "s5", name: "Bananes", quantity: nil, origin: nil),
                 ShoppingItem(id: "s6", name: "Yaourts nature", quantity: "×8", origin: nil),
-                ShoppingItem(id: "s7", name: "Œufs", quantity: "×12", origin: nil),
+                ShoppingItem(id: "s7", name: "Langes T4", quantity: nil, origin: nil, isUrgent: true),
+                ShoppingItem(id: "s12", name: "Œufs", quantity: "×12", origin: nil),
                 ShoppingItem(id: "s8", name: "Bouillon de légumes", quantity: "1 l", origin: "Risotto"),
                 ShoppingItem(id: "s9", name: "Pommes", quantity: "1 kg", origin: nil),
                 ShoppingItem(id: "s10", name: "Pain gris", quantity: nil, origin: nil, isChecked: true),

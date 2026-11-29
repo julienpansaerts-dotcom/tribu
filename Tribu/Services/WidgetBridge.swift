@@ -27,6 +27,7 @@ extension WidgetSnapshot {
         }
         shoppingCount = store.remainingShopping.count
         shoppingItems = Array(store.remainingShopping.prefix(8).map(\.name))
+        shoppingUrgent = store.urgentShopping.map(\.name)
         tonight = store.tonight?.title
     }
 }
@@ -52,7 +53,7 @@ struct WidgetSync: ViewModifier {
 extension WidgetSnapshot {
     /// Ce qui compte pour décider de rafraîchir les widgets (sans la date de mise à jour).
     var comparable: String {
-        [style, familyName, String(shoppingCount), shoppingItems.joined(separator: "|"), tonight ?? "",
+        [style, familyName, String(shoppingCount), shoppingItems.joined(separator: "|"), (shoppingUrgent ?? []).joined(separator: "|"), tonight ?? "",
          today.map { "\($0.time)\($0.title)\($0.done)" }.joined(separator: "|")].joined(separator: "#")
     }
 }

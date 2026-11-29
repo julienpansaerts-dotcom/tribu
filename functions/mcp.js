@@ -166,9 +166,10 @@ function buildServer(ctx) {
   );
 
   server.tool("liste_de_courses", "Articles qui restent à acheter sur la liste de courses partagée.", {}, async () => {
-    const items = (await repo.shopping()).filter((i) => !i.checked);
+    const items = (await repo.shopping()).filter((i) => !i.checked).sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0));
     if (!items.length) return text("La liste de courses est vide.");
-    return text(`${items.length} article(s) à acheter :\n${items.map((i) => `- ${i.name}${i.quantity ? ` (${i.quantity})` : ""}`).join("\n")}`);
+    const urgent = items.filter((i) => i.urgent).length;
+    return text(`${items.length} article(s) à acheter${urgent ? `, dont ${urgent} urgent(s)` : ""} :\n${items.map((i) => `- ${i.urgent ? "URGENT · " : ""}${i.name}${i.quantity ? ` (${i.quantity})` : ""}`).join("\n")}`);
   });
 
   server.tool(
@@ -252,14 +253,15 @@ function buildServer(ctx) {
     "Ajoute un ou plusieurs articles à la liste de courses partagée.",
     {
       articles: z.array(z.string()).min(1).describe("Articles à ajouter, par ex. [\"lait\", \"œufs\"]"),
+      urgent: z.boolean().optional().describe("À acheter au plus vite : les autres membres reçoivent une notification"),
     },
-    async ({ articles }) => {
+    async ({ articles, urgent }) => {
       if (!canWrite) return denied();
       const names = articles.map((a) => a.trim()).filter(Boolean).map((a) => a.charAt(0).toUpperCase() + a.slice(1));
       const existing = new Set((await repo.shopping()).filter((i) => !i.checked).map((i) => normalize(i.name)));
       const added = names.filter((n) => !existing.has(normalize(n)));
-      for (const name of added) await repo.addShopping(name, `Ajouté par ${botName}`);
-      if (added.length) await repo.feed(`a ajouté ${added.join(", ").toLowerCase()} aux courses`, botName, "basket");
+      for (const name of added) await repo.addShopping(name, `Ajouté par ${botName}`, !!urgent);
+      if (added.length) await repo.feed(`a ajouté ${added.join(", ").toLowerCase()} aux courses${urgent ? " (urgent)" : ""}`, botName, urgent ? "exclamationmark.circle" : "basket");
       const skipped = names.filter((n) => !added.includes(n));
       return text(`${added.length ? `Ajouté : ${added.join(", ")}.` : ""}${skipped.length ? ` Déjà sur la liste : ${skipped.join(", ")}.` : ""}`.trim());
     },
@@ -390,7 +392,7 @@ function firestoreRepo(db, householdId) {
     },
     async shopping() {
       const snap = await h.collection("lists").doc("courses").collection("items").get();
-      return snap.docs.map((d) => ({ id: d.id, name: d.data().name, quantity: d.data().quantity, checked: !!d.data().checked }));
+      return snap.docs.map((d) => ({ id: d.id, name: d.data().name, quantity: d.data().quantity, checked: !!d.data().checked, urgent: !!d.data().urgent }));
     },
     async tasks() {
       const snap = await h.collection("tasks").get();
@@ -399,9 +401,9 @@ function firestoreRepo(db, householdId) {
         return { id: d.id, title: t.title, kind: t.kind, status: t.status, assigneeIds: t.assigneeIds || [], dueDate: date(t.dueDate) };
       });
     },
-    async addShopping(name, origin) {
+    async addShopping(name, origin, urgent = false) {
       await h.collection("lists").doc("courses").collection("items").add({
-        name, checked: false, addedBy: origin.replace("Ajouté par ", ""), origin, createdAt: FieldValue.serverTimestamp(),
+        name, checked: false, urgent, urgentByUid: "", addedBy: origin.replace("Ajouté par ", ""), origin, createdAt: FieldValue.serverTimestamp(),
       });
     },
     async checkShopping(id, by) {

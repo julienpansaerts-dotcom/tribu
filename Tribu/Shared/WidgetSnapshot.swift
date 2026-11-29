@@ -24,6 +24,8 @@ struct WidgetSnapshot: Codable, Equatable {
     var today: [Item] = []
     var shoppingCount: Int = 0
     var shoppingItems: [String] = []
+    /// Articles urgents (absent dans les anciens résumés).
+    var shoppingUrgent: [String]? = nil
     var tonight: String?
 
     static let placeholder = WidgetSnapshot(

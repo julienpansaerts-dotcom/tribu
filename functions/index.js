@@ -134,6 +134,23 @@ exports.onReminderWrite = onDocumentWritten("households/{hid}/reminders/{rid}", 
   }
 });
 
+// ---------------------------------------------------------------- Courses urgentes
+
+exports.onShoppingWrite = onDocumentWritten("households/{hid}/lists/{lid}/items/{iid}", async (event) => {
+  const { hid } = event.params;
+  const before = event.data.before.exists ? event.data.before.data() : null;
+  const after = event.data.after.exists ? event.data.after.data() : null;
+  // On prévient seulement quand un article devient urgent (et pas encore acheté).
+  if (!after || !after.urgent || after.checked || (before && before.urgent)) return;
+  const members = await db.collection(`households/${hid}/members`).get();
+  const all = [];
+  members.forEach((m) => {
+    if (m.id !== after.urgentByUid) all.push(...(m.data().fcmTokens || []));
+  });
+  const who = after.urgentByName || after.addedBy || "Quelqu'un";
+  await send(hid, [...new Set(all)], "Courses urgentes", `${who} : il faut acheter ${after.name} au plus vite.`, { screen: "courses" });
+});
+
 // ---------------------------------------------------------------- Agenda
 
 exports.onEventWrite = onDocumentWritten("households/{hid}/events/{eid}", async (event) => {
