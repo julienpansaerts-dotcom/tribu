@@ -117,5 +117,7 @@ struct ShoppingItem: Identifiable, Hashable {
     var quantity: String?
     var origin: String?
     var isChecked: Bool = false
+    /// À acheter au plus vite : affiché en tête de liste et signalé aux autres membres.
+    var isUrgent: Bool = false
 }
 

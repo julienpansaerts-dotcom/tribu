@@ -139,16 +139,23 @@ final class RemoteSync: FamilyRemote {
         people.document(personId).updateData(["growth.\(point.id)": entry])
     }
 
-    func addShopping(name: String, quantity: String?, origin: String?) {
+    func addShopping(name: String, quantity: String?, origin: String?, urgent: Bool) {
         var data: [String: Any] = [
             "name": name,
             "checked": false,
+            "urgent": urgent,
+            "urgentByUid": urgent ? uid : "",
+            "urgentByName": urgent ? authorName : "",
             "addedBy": authorName,
             "createdAt": FieldValue.serverTimestamp(),
         ]
         if let quantity, !quantity.isEmpty { data["quantity"] = quantity }
         if let origin, !origin.isEmpty { data["origin"] = origin }
         shoppingItems.addDocument(data: data)
+    }
+
+    func setShoppingUrgent(_ item: ShoppingItem, urgent: Bool) {
+        shoppingItems.document(item.id).updateData(["urgent": urgent, "urgentByUid": urgent ? uid : "", "urgentByName": authorName])
     }
 
     func updateShoppingQuantity(_ item: ShoppingItem, quantity: String) {
@@ -273,7 +280,8 @@ final class RemoteSync: FamilyRemote {
             name: data["name"] as? String ?? "",
             quantity: data["quantity"] as? String,
             origin: data["origin"] as? String ?? addedBy.map { "Ajouté par \($0)" },
-            isChecked: data["checked"] as? Bool ?? false
+            isChecked: data["checked"] as? Bool ?? false,
+            isUrgent: data["urgent"] as? Bool ?? false
         )
     }
 }

@@ -161,6 +161,8 @@ struct ShoppingWidgetView: View {
     let snapshot: WidgetSnapshot
     @Environment(\.widgetFamily) private var family
 
+    private var urgent: [String] { snapshot.shoppingUrgent ?? [] }
+
     private var theme: Theme { snapshot.theme }
     private var t: Typography { theme.typography }
 
@@ -179,7 +181,8 @@ struct ShoppingWidgetView: View {
             case .accessoryRectangular:
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Courses · \(snapshot.shoppingCount)").font(.caption2.weight(.semibold)).widgetAccentable()
-                    Text(snapshot.shoppingItems.prefix(4).joined(separator: ", ")).font(.caption).lineLimit(2)
+                    Text(snapshot.shoppingItems.prefix(4).map { urgent.contains($0) ? "! " + $0 : $0 }.joined(separator: ", "))
+                        .font(.caption).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .containerBackground(for: .widget) { Color.clear }
@@ -197,13 +200,22 @@ struct ShoppingWidgetView: View {
                 Spacer(minLength: 0)
                 Text("\(snapshot.shoppingCount)").font(t.number(44)).minimumScaleFactor(0.6)
                 Text(snapshot.shoppingCount > 1 ? "articles" : "article").font(t.caption(12)).opacity(0.75)
+                if !urgent.isEmpty {
+                    Label("\(urgent.count) urgent\(urgent.count > 1 ? "s" : "")", systemImage: "exclamationmark.circle.fill")
+                        .font(t.headline(11))
+                        .labelStyle(.titleAndIcon)
+                }
             }
             if family == .systemMedium {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(snapshot.shoppingItems.prefix(5), id: \.self) { name in
                         HStack(spacing: 6) {
-                            RoundedRectangle(cornerRadius: 3).strokeBorder(theme.ink.opacity(0.6), lineWidth: 1.2).frame(width: 12, height: 12)
-                            Text(name).font(t.body(13)).lineLimit(1)
+                            if urgent.contains(name) {
+                                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 12))
+                            } else {
+                                RoundedRectangle(cornerRadius: 3).strokeBorder(theme.ink.opacity(0.6), lineWidth: 1.2).frame(width: 12, height: 12)
+                            }
+                            Text(name).font(urgent.contains(name) ? t.headline(13) : t.body(13)).lineLimit(1)
                         }
                     }
                     if snapshot.shoppingItems.isEmpty {

@@ -5,16 +5,19 @@ struct ShoppingListView: View {
     @Environment(\.theme) private var theme
     @Environment(FamilyStore.self) private var store
     @State private var newItem = ""
+    @State private var addUrgent = false
     @FocusState private var addFocused: Bool
 
     private var t: Typography { theme.typography }
-    private var remaining: [ShoppingItem] { store.shopping.filter { !$0.isChecked } }
+    private var remaining: [ShoppingItem] { store.shopping.filter { !$0.isChecked && !$0.isUrgent } }
+    private var urgent: [ShoppingItem] { store.urgentShopping }
+    private let urgentColor = Color(hex: 0xD9480F)
     private var inCart: [ShoppingItem] { store.shopping.filter { $0.isChecked } }
 
     private let usual = ["Lait", "Pain", "Œufs", "Bananes", "Yaourts", "Beurre", "Pommes", "Café"]
 
     private var usualSuggestions: [String] {
-        let present = Set(remaining.map { $0.name.lowercased() })
+        let present = Set(store.remainingShopping.map { $0.name.lowercased() })
         return usual.filter { !present.contains($0.lowercased()) }
     }
 
@@ -31,7 +34,21 @@ struct ShoppingListView: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
 
-                if remaining.isEmpty && inCart.isEmpty {
+                if !urgent.isEmpty {
+                    Section {
+                        ForEach(urgent) { item in
+                            row(item)
+                        }
+                        .onDelete { offsets in store.deleteShopping(offsets.map { urgent[$0] }) }
+                    } header: {
+                        Label("Urgent · \(urgent.count)", systemImage: "exclamationmark.circle.fill")
+                            .font(t.headline(13))
+                            .foregroundStyle(urgentColor)
+                    }
+                    .listRowBackground(urgentColor.opacity(0.12))
+                }
+
+                if remaining.isEmpty && inCart.isEmpty && urgent.isEmpty {
                     Text("La liste est vide. Ajoute ce qu'il manque : tout le monde le verra tout de suite.")
                         .font(t.body(16))
                         .foregroundStyle(theme.secondaryText)
@@ -72,10 +89,17 @@ struct ShoppingListView: View {
             .animation(.snappy, value: store.shopping)
     }
 
+    private var subtitle: String {
+        let total = remaining.count + urgent.count
+        var text = "\(total) article" + (total > 1 ? "s" : "") + " à prendre"
+        if !urgent.isEmpty { text += " · \(urgent.count) urgent" + (urgent.count > 1 ? "s" : "") }
+        return text
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Courses").font(t.display(44))
-            Text("\(remaining.count) article\(remaining.count > 1 ? "s" : "") à prendre")
+            Text(subtitle)
                 .font(t.body(15))
                 .foregroundStyle(theme.secondaryText)
                 .contentTransition(.numericText())
@@ -90,6 +114,17 @@ struct ShoppingListView: View {
                 .focused($addFocused)
                 .submitLabel(.done)
                 .onSubmit(add)
+            Button {
+                withAnimation(.snappy) { addUrgent.toggle() }
+            } label: {
+                Image(systemName: addUrgent ? "exclamationmark.circle.fill" : "exclamationmark.circle")
+                    .font(.title3)
+                    .foregroundStyle(addUrgent ? urgentColor : (theme.style == .couleurs ? theme.secondaryText : theme.ink.opacity(0.6)))
+                    .frame(width: 36, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(addUrgent ? "Urgent activé" : "Marquer comme urgent")
+            .sensoryFeedback(.selection, trigger: addUrgent)
             if !newItem.isEmpty {
                 Button("Ajouter", action: add)
                     .font(t.headline(15))
@@ -146,6 +181,15 @@ struct ShoppingListView: View {
                     }
                 }
                 Spacer()
+                if item.isUrgent && !item.isChecked {
+                    Text("URGENT")
+                        .font(t.headline(10))
+                        .tracking(0.6)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(urgentColor, in: Capsule())
+                        .foregroundStyle(.white)
+                }
                 if let quantity = item.quantity {
                     Text(quantity).font(t.headline(14)).foregroundStyle(theme.secondaryText)
                 }
@@ -153,12 +197,30 @@ struct ShoppingListView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .swipeActions(edge: .leading) {
+            if !item.isChecked {
+                Button {
+                    withAnimation(.snappy) { store.setShoppingUrgent(item, urgent: !item.isUrgent) }
+                } label: {
+                    Label(item.isUrgent ? "Pas urgent" : "Urgent", systemImage: item.isUrgent ? "exclamationmark.circle" : "exclamationmark.circle.fill")
+                }
+                .tint(item.isUrgent ? .gray : urgentColor)
+            }
+        }
+        .contextMenu {
+            if !item.isChecked {
+                Button(item.isUrgent ? "Retirer l'urgence" : "Marquer comme urgent", systemImage: "exclamationmark.circle") {
+                    store.setShoppingUrgent(item, urgent: !item.isUrgent)
+                }
+            }
+        }
         .sensoryFeedback(.selection, trigger: item.isChecked)
     }
 
     private func add() {
-        store.addShopping(name: newItem, quantity: nil)
+        store.addShopping(name: newItem, quantity: nil, urgent: addUrgent)
         newItem = ""
+        addUrgent = false
         addFocused = true
     }
 }

@@ -27,10 +27,16 @@ struct AddShoppingItemIntent: AppIntent {
         let items = Firestore.firestore()
             .collection("households").document(householdId)
             .collection("lists").document("courses").collection("items")
-        for name in names {
+        for raw in names {
+            // « lait urgent » ou « urgent : lait » → article urgent.
+            let urgent = raw.lowercased().contains("urgent")
+            let name = raw.replacingOccurrences(of: "urgent", with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ":,-")))
+            guard !name.isEmpty else { continue }
             _ = try await items.addDocument(data: [
-                "name": name,
+                "name": name.prefix(1).uppercased() + name.dropFirst(),
                 "checked": false,
+                "urgent": urgent,
                 "addedBy": author,
                 "origin": "Ajouté avec Siri",
                 "createdAt": FieldValue.serverTimestamp(),

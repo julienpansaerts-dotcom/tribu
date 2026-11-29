@@ -93,7 +93,12 @@ struct CouleursHomeView: View {
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         ForEach(store.remainingShopping.prefix(3)) { item in
-                            Text(item.name).font(t.caption(13)).lineLimit(1)
+                            HStack(spacing: 4) {
+                                if item.isUrgent {
+                                    Image(systemName: "exclamationmark.circle.fill").font(.caption2)
+                                }
+                                Text(item.name).font(item.isUrgent ? t.headline(13) : t.caption(13)).lineLimit(1)
+                            }
                         }
                     }
                 }
