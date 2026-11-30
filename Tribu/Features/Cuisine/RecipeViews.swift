@@ -47,7 +47,9 @@ struct RecipeImage: View {
                 if let link = URL(string: url), !url.isEmpty {
                     AsyncImage(url: link, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
                         switch phase {
-                        case .success(let image): image.resizable().scaledToFill().transition(.opacity)
+                        // La photo remplit la tuile et déborde avant d'être coupée : elle ne doit pas
+                        // capter les touchers, sinon elle masque les tuiles et les champs voisins.
+                        case .success(let image): image.resizable().scaledToFill().allowsHitTesting(false).transition(.opacity)
                         default: Image(systemName: "fork.knife").font(.title2).foregroundStyle(.white.opacity(0.8))
                         }
                     }
@@ -56,6 +58,7 @@ struct RecipeImage: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
     }
 }
 
