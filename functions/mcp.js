@@ -53,6 +53,16 @@ function dayLabel(date) {
   return new Intl.DateTimeFormat("fr-BE", { timeZone: TZ, weekday: "long", day: "numeric", month: "long" }).format(date);
 }
 
+/** « 3 pommes », « 500 g de farine », « lait x2 » → { name, quantity }. */
+function splitQuantity(text) {
+  const value = String(text || "").trim();
+  let m = value.match(/^(\d+(?:[.,]\d+)?)\s*(kg|g|ml|cl|l)?\s+(?:de |d'|d’)?(.+)$/i);
+  if (m) return { name: m[3].trim(), quantity: m[2] ? `${m[1]} ${m[2].toLowerCase()}` : m[1] };
+  m = value.match(/^(.+?)\s*[x×]\s*(\d+)$/i);
+  if (m) return { name: m[1].trim(), quantity: m[2] };
+  return { name: value, quantity: null };
+}
+
 function normalize(text) {
   return String(text || "").toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae").normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
 }
@@ -252,15 +262,19 @@ function buildServer(ctx) {
     "ajouter_courses",
     "Ajoute un ou plusieurs articles à la liste de courses partagée.",
     {
-      articles: z.array(z.string()).min(1).describe("Articles à ajouter, par ex. [\"lait\", \"œufs\"]"),
+      articles: z.array(z.string()).min(1).describe("Articles à ajouter, avec la quantité si utile : [\"lait x2\", \"500 g de farine\", \"3 pommes\"]"),
       urgent: z.boolean().optional().describe("À acheter au plus vite : les autres membres reçoivent une notification"),
     },
     async ({ articles, urgent }) => {
       if (!canWrite) return denied();
-      const names = articles.map((a) => a.trim()).filter(Boolean).map((a) => a.charAt(0).toUpperCase() + a.slice(1));
+      const parsed = articles.map(splitQuantity).filter((a) => a.name)
+        .map((a) => ({ ...a, name: a.name.charAt(0).toUpperCase() + a.name.slice(1) }));
+      const names = parsed.map((a) => a.name);
       const existing = new Set((await repo.shopping()).filter((i) => !i.checked).map((i) => normalize(i.name)));
       const added = names.filter((n) => !existing.has(normalize(n)));
-      for (const name of added) await repo.addShopping(name, `Ajouté par ${botName}`, !!urgent);
+      for (const item of parsed.filter((a) => added.includes(a.name))) {
+        await repo.addShopping(item.name, `Ajouté par ${botName}`, !!urgent, item.quantity);
+      }
       if (added.length) await repo.feed(`a ajouté ${added.join(", ").toLowerCase()} aux courses${urgent ? " (urgent)" : ""}`, botName, urgent ? "exclamationmark.circle" : "basket");
       const skipped = names.filter((n) => !added.includes(n));
       return text(`${added.length ? `Ajouté : ${added.join(", ")}.` : ""}${skipped.length ? ` Déjà sur la liste : ${skipped.join(", ")}.` : ""}`.trim());
@@ -401,9 +415,9 @@ function firestoreRepo(db, householdId) {
         return { id: d.id, title: t.title, kind: t.kind, status: t.status, assigneeIds: t.assigneeIds || [], dueDate: date(t.dueDate) };
       });
     },
-    async addShopping(name, origin, urgent = false) {
+    async addShopping(name, origin, urgent = false, quantity = null) {
       await h.collection("lists").doc("courses").collection("items").add({
-        name, checked: false, urgent, urgentByUid: "", addedBy: origin.replace("Ajouté par ", ""), origin, createdAt: FieldValue.serverTimestamp(),
+        name, ...(quantity ? { quantity } : {}), checked: false, urgent, urgentByUid: "", addedBy: origin.replace("Ajouté par ", ""), origin, createdAt: FieldValue.serverTimestamp(),
       });
     },
     async checkShopping(id, by) {

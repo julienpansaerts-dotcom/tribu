@@ -280,6 +280,28 @@ final class FamilyStore {
         shopping.insert(ShoppingItem(id: UUID().uuidString, name: trimmed, quantity: quantity, origin: origin, isUrgent: urgent), at: 0)
     }
 
+    /// Change la quantité d'un article (nil ou vide : sans quantité).
+    func setShoppingQuantity(_ item: ShoppingItem, quantity: String?) {
+        let value = quantity?.trimmingCharacters(in: .whitespaces) ?? ""
+        if let remote { remote.updateShoppingQuantity(item, quantity: value); return }
+        guard let index = shopping.firstIndex(where: { $0.id == item.id }) else { return }
+        shopping[index].quantity = value.isEmpty ? nil : value
+    }
+
+    /// Ajoute un article tapé librement : « 3 pommes », « 500 g de farine », « lait x2 ».
+    func addShoppingText(_ text: String, urgent: Bool) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let parsed = IngredientParser.parse(trimmed)
+        // Une quantité n'est reconnue que si elle est séparée du nom (« 3 pommes », pas « 7up »).
+        let hasQuantity = trimmed.range(of: #"^(\d+([.,]\d+)?|[½¼¾])\s|[×xX]\s*\d+$|^[×xX]\s*\d"#, options: .regularExpression) != nil
+        if hasQuantity, parsed.amount != nil, !parsed.name.isEmpty, parsed.name != trimmed {
+            addShopping(name: parsed.name, quantity: parsed.quantityText, urgent: urgent)
+        } else {
+            addShopping(name: trimmed, quantity: nil, urgent: urgent)
+        }
+    }
+
     func setShoppingUrgent(_ item: ShoppingItem, urgent: Bool) {
         if urgent { post("a marqué « \(item.name) » comme urgent", icon: "exclamationmark.circle") }
         if let remote { remote.setShoppingUrgent(item, urgent: urgent); return }
