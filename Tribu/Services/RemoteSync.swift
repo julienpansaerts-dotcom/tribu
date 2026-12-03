@@ -159,7 +159,13 @@ final class RemoteSync: FamilyRemote {
     }
 
     func updateShoppingQuantity(_ item: ShoppingItem, quantity: String) {
-        shoppingItems.document(item.id).updateData(["quantity": quantity])
+        var data: [String: Any] = [:]
+        if quantity.isEmpty {
+            data["quantity"] = FieldValue.delete()
+        } else {
+            data["quantity"] = quantity
+        }
+        shoppingItems.document(item.id).updateData(data)
     }
 
     func saveDocument(_ entry: IdentityDocument, personId: String) {
@@ -278,7 +284,7 @@ final class RemoteSync: FamilyRemote {
         return ShoppingItem(
             id: id,
             name: data["name"] as? String ?? "",
-            quantity: data["quantity"] as? String,
+            quantity: (data["quantity"] as? String).flatMap { $0.isEmpty ? nil : $0 },
             origin: data["origin"] as? String ?? addedBy.map { "Ajouté par \($0)" },
             isChecked: data["checked"] as? Bool ?? false,
             isUrgent: data["urgent"] as? Bool ?? false

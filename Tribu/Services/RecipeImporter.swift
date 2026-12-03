@@ -40,6 +40,13 @@ enum IngredientParser {
     static func parse(_ line: String) -> ParsedIngredient {
         var text = line.trimmingCharacters(in: .whitespacesAndNewlines)
         var amount: Double?
+        // « ×2 » ou « x2 » en tête : un nombre de pièces.
+        text = text.replacingOccurrences(of: #"^[×xX]\s*(?=\d)"#, with: "", options: .regularExpression)
+        // « lait x2 » ou « lait ×2 » en fin : on remet la quantité devant.
+        if let match = text.range(of: #"\s*[×xX]\s*(\d+(?:[.,]\d+)?)$"#, options: .regularExpression) {
+            let count = text[match].filter { $0.isNumber || $0 == "," || $0 == "." }
+            text = count + " " + text[..<match.lowerBound]
+        }
 
         // Quantité : « 2 », « 1,5 », « 1/2 », « ½ », « 1 ½ »
         let numberPattern = #"^(\d+(?:[.,]\d+)?)?\s*(\d+/\d+|[½¼¾⅓⅔])?"#
@@ -105,6 +112,13 @@ enum IngredientParser {
             return pa.unit.isEmpty ? number : "\(number) \(pa.unit)"
         }
         return "\(a) + \(b)"
+    }
+
+    /// Quantité lisible dans la liste : un simple nombre devient « ×3 ».
+    static func display(_ quantity: String) -> String {
+        let trimmed = quantity.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty, trimmed.allSatisfy({ $0.isNumber || $0 == "," || $0 == "." }) { return "×" + trimmed }
+        return trimmed
     }
 
     static func format(_ value: Double) -> String {

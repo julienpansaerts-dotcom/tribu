@@ -6,6 +6,7 @@ struct ShoppingListView: View {
     @Environment(FamilyStore.self) private var store
     @State private var newItem = ""
     @State private var addUrgent = false
+    @State private var editingQuantity: String?
     @FocusState private var addFocused: Bool
 
     private var t: Typography { theme.typography }
@@ -109,7 +110,7 @@ struct ShoppingListView: View {
     private var addField: some View {
         HStack(spacing: 10) {
             Image(systemName: "plus").foregroundStyle(theme.secondaryText)
-            TextField("Ajouter un article", text: $newItem)
+            TextField("Ajouter (ex. 3 pommes, 500 g de farine)", text: $newItem)
                 .font(t.body(17))
                 .focused($addFocused)
                 .submitLabel(.done)
@@ -190,9 +191,7 @@ struct ShoppingListView: View {
                         .background(urgentColor, in: Capsule())
                         .foregroundStyle(.white)
                 }
-                if let quantity = item.quantity {
-                    Text(quantity).font(t.headline(14)).foregroundStyle(theme.secondaryText)
-                }
+                quantityButton(item)
             }
             .contentShape(Rectangle())
         }
@@ -217,10 +216,163 @@ struct ShoppingListView: View {
         .sensoryFeedback(.selection, trigger: item.isChecked)
     }
 
+    /// Quantité de l'article : un toucher ouvre le sélecteur.
+    @ViewBuilder private func quantityButton(_ item: ShoppingItem) -> some View {
+        if item.isChecked {
+            if let quantity = item.quantity {
+                Text(IngredientParser.display(quantity)).font(t.headline(14)).foregroundStyle(theme.secondaryText)
+            }
+        } else {
+            Button {
+                editingQuantity = item.id
+            } label: {
+                Group {
+                    if let quantity = item.quantity {
+                        Text(IngredientParser.display(quantity)).font(t.headline(14))
+                    } else {
+                        Image(systemName: "number").font(.footnote.weight(.semibold))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(minWidth: 36, minHeight: 30)
+                .background(theme.background.opacity(0.6), in: Capsule())
+                .overlay(Capsule().strokeBorder(theme.separator))
+                .foregroundStyle(item.quantity == nil ? theme.secondaryText : theme.text)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(item.quantity.map { "Quantité : \($0)" } ?? "Choisir la quantité")
+            .popover(isPresented: Binding(
+                get: { editingQuantity == item.id },
+                set: { if !$0 { editingQuantity = nil } }
+            )) {
+                QuantityPicker(item: item) { editingQuantity = nil }
+                    .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
     private func add() {
-        store.addShopping(name: newItem, quantity: nil, urgent: addUrgent)
+        store.addShoppingText(newItem, urgent: addUrgent)
         newItem = ""
         addUrgent = false
         addFocused = true
+    }
+}
+
+/// Sélecteur de quantité : − / + et unité.
+private struct QuantityPicker: View {
+    let item: ShoppingItem
+    let onDone: () -> Void
+    @Environment(\.theme) private var theme
+    @Environment(FamilyStore.self) private var store
+    @State private var amount: Double = 1
+    @State private var unit = ""
+
+    private let units = ["", "g", "kg", "ml", "cl", "l", "paquet", "bouteille", "boîte", "pot", "sachet", "tranche"]
+
+    private var step: Double {
+        switch unit {
+        case "g", "ml": return amount < 100 ? 25 : 100
+        case "kg", "l": return 0.5
+        case "cl": return 5
+        default: return 1
+        }
+    }
+
+    private var label: String {
+        let number = IngredientParser.format(amount)
+        if unit.isEmpty { return "×" + number }
+        let plural = amount > 1 && ["paquet", "bouteille", "boîte", "pot", "sachet", "tranche"].contains(unit) ? "s" : ""
+        return number + " " + unit + plural
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(item.name).font(theme.typography.headline(15)).lineLimit(1)
+            HStack(spacing: 18) {
+                stepButton("minus") { amount = max(0, amount - step) }
+                    .disabled(amount <= 0)
+                Text(label)
+                    .font(theme.typography.number(26))
+                    .contentTransition(.numericText())
+                    .frame(minWidth: 110)
+                stepButton("plus") { amount += step }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(units, id: \.self) { value in
+                        Button {
+                            withAnimation(.snappy) {
+                                if unit != value {
+                                    unit = value
+                                    switch value {
+                                    case "g", "ml": amount = 500
+                                    case "kg", "l": amount = 1
+                                    case "cl": amount = 50
+                                    default: amount = max(1, amount.rounded())
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(value.isEmpty ? "pièces" : value)
+                                .font(theme.typography.body(13))
+                                .padding(.horizontal, 10)
+                                .frame(height: 30)
+                                .background(unit == value ? theme.text : Color.clear, in: Capsule())
+                                .overlay(Capsule().strokeBorder(theme.separator))
+                                .foregroundStyle(unit == value ? theme.background : theme.text)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            HStack {
+                if item.quantity != nil {
+                    Button("Retirer", role: .destructive) {
+                        store.setShoppingQuantity(item, quantity: nil)
+                        onDone()
+                    }
+                }
+                Spacer()
+                Button {
+                    store.setShoppingQuantity(item, quantity: amount <= 0 ? nil : (unit.isEmpty ? IngredientParser.format(amount) : label))
+                    onDone()
+                } label: {
+                    Text("OK").font(theme.typography.headline(16)).frame(minWidth: 60, minHeight: 36)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme.text)
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+        .sensoryFeedback(.selection, trigger: amount)
+        .onAppear(perform: load)
+    }
+
+    private func stepButton(_ icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.snappy) { action() }
+        } label: {
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .background(theme.surface, in: Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func load() {
+        guard let quantity = item.quantity else { return }
+        let parsed = IngredientParser.parse(quantity + " x")
+        amount = parsed.amount ?? 1
+        let base = parsed.unit
+        if base.isEmpty {
+            // « 2 paquets », « 1 bouteille » : unité écrite en toutes lettres.
+            unit = units.first { !$0.isEmpty && $0.count > 2 && quantity.contains($0) } ?? ""
+        } else {
+            unit = units.first { !$0.isEmpty && base == $0 } ?? ""
+        }
     }
 }
