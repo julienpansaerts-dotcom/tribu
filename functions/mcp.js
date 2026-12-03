@@ -178,8 +178,16 @@ function buildServer(ctx) {
   server.tool("liste_de_courses", "Articles qui restent à acheter sur la liste de courses partagée.", {}, async () => {
     const items = (await repo.shopping()).filter((i) => !i.checked).sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0));
     if (!items.length) return text("La liste de courses est vide.");
-    const urgent = items.filter((i) => i.urgent).length;
-    return text(`${items.length} article(s) à acheter${urgent ? `, dont ${urgent} urgent(s)` : ""} :\n${items.map((i) => `- ${i.urgent ? "URGENT · " : ""}${i.name}${i.quantity ? ` (${i.quantity})` : ""}`).join("\n")}`);
+    const lists = repo.shoppingLists ? await repo.shoppingLists() : [{ id: "supermarche", name: "Supermarché" }];
+    const sections = [];
+    for (const list of lists) {
+      const mine = items.filter((i) => (i.list || "supermarche") === list.id);
+      if (!mine.length) continue;
+      const total = mine.reduce((sum, i) => sum + (i.price || 0), 0);
+      sections.push(`${list.name} (${mine.length})${total ? ` — environ ${total.toFixed(2).replace(".", ",")} €` : ""} :\n` +
+        mine.map((i) => `- ${i.urgent ? "URGENT · " : ""}${i.name}${i.quantity ? ` (${i.quantity})` : ""}${i.note ? ` — ${i.note}` : ""}`).join("\n"));
+    }
+    return text(sections.join("\n\n"));
   });
 
   server.tool(
@@ -264,16 +272,22 @@ function buildServer(ctx) {
     {
       articles: z.array(z.string()).min(1).describe("Articles à ajouter, avec la quantité si utile : [\"lait x2\", \"500 g de farine\", \"3 pommes\"]"),
       urgent: z.boolean().optional().describe("À acheter au plus vite : les autres membres reçoivent une notification"),
+      liste: z.string().optional().describe("Nom de la liste (Supermarché par défaut, ou Pharmacie, Brico…)"),
     },
-    async ({ articles, urgent }) => {
+    async ({ articles, urgent, liste }) => {
       if (!canWrite) return denied();
       const parsed = articles.map(splitQuantity).filter((a) => a.name)
         .map((a) => ({ ...a, name: a.name.charAt(0).toUpperCase() + a.name.slice(1) }));
       const names = parsed.map((a) => a.name);
       const existing = new Set((await repo.shopping()).filter((i) => !i.checked).map((i) => normalize(i.name)));
       const added = names.filter((n) => !existing.has(normalize(n)));
+      let listId = "supermarche";
+      if (liste && repo.shoppingLists) {
+        const found = (await repo.shoppingLists()).find((l) => normalize(l.name) === normalize(liste) || normalize(l.name).startsWith(normalize(liste)));
+        if (found) listId = found.id;
+      }
       for (const item of parsed.filter((a) => added.includes(a.name))) {
-        await repo.addShopping(item.name, `Ajouté par ${botName}`, !!urgent, item.quantity);
+        await repo.addShopping(item.name, `Ajouté par ${botName}`, !!urgent, item.quantity, listId);
       }
       if (added.length) await repo.feed(`a ajouté ${added.join(", ").toLowerCase()} aux courses${urgent ? " (urgent)" : ""}`, botName, urgent ? "exclamationmark.circle" : "basket");
       const skipped = names.filter((n) => !added.includes(n));
@@ -378,6 +392,10 @@ function firestoreRepo(db, householdId) {
     async householdName() {
       return (await h.get()).data()?.name || "La tribu";
     },
+    async shoppingLists() {
+      const lists = (await h.get()).data()?.shoppingLists || [];
+      return lists.length ? lists : [{ id: "supermarche", name: "Supermarché" }, { id: "pharmacie", name: "Pharmacie" }, { id: "brico", name: "Brico" }];
+    },
     async people() {
       if (!peopleCache) {
         const snap = await h.collection("people").get();
@@ -406,7 +424,8 @@ function firestoreRepo(db, householdId) {
     },
     async shopping() {
       const snap = await h.collection("lists").doc("courses").collection("items").get();
-      return snap.docs.map((d) => ({ id: d.id, name: d.data().name, quantity: d.data().quantity, checked: !!d.data().checked, urgent: !!d.data().urgent }));
+      return snap.docs.map((d) => ({ id: d.id, name: d.data().name, quantity: d.data().quantity, checked: !!d.data().checked,
+        urgent: !!d.data().urgent, list: d.data().list || "supermarche", note: d.data().note || "", price: d.data().price }));
     },
     async tasks() {
       const snap = await h.collection("tasks").get();
@@ -415,9 +434,9 @@ function firestoreRepo(db, householdId) {
         return { id: d.id, title: t.title, kind: t.kind, status: t.status, assigneeIds: t.assigneeIds || [], dueDate: date(t.dueDate) };
       });
     },
-    async addShopping(name, origin, urgent = false, quantity = null) {
+    async addShopping(name, origin, urgent = false, quantity = null, list = "supermarche") {
       await h.collection("lists").doc("courses").collection("items").add({
-        name, ...(quantity ? { quantity } : {}), checked: false, urgent, urgentByUid: "", addedBy: origin.replace("Ajouté par ", ""), origin, createdAt: FieldValue.serverTimestamp(),
+        name, ...(quantity ? { quantity } : {}), list, checked: false, urgent, urgentByUid: "", addedBy: origin.replace("Ajouté par ", ""), origin, createdAt: FieldValue.serverTimestamp(),
       });
     },
     async checkShopping(id, by) {

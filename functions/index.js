@@ -151,6 +151,25 @@ exports.onShoppingWrite = onDocumentWritten("households/{hid}/lists/{lid}/items/
   await send(hid, [...new Set(all)], "Courses urgentes", `${who} : il faut acheter ${after.name} au plus vite.`, { screen: "courses" });
 });
 
+// ---------------------------------------------------------------- « Je pars faire les courses »
+
+exports.onShoppingTrip = onDocumentWritten("households/{hid}/lists/{lid}", async (event) => {
+  const { hid } = event.params;
+  const before = event.data.before.exists ? event.data.before.data() : {};
+  const after = event.data.after.exists ? event.data.after.data() : null;
+  if (!after || !after.shopperUid || after.shopperUid === before.shopperUid) return;
+  const household = await db.doc(`households/${hid}`).get();
+  const lists = household.data()?.shoppingLists || [];
+  const listName = (lists.find((l) => l.id === after.shopperList) || {}).name || "faire les courses";
+  const members = await db.collection(`households/${hid}/members`).get();
+  const tokens = [];
+  members.forEach((m) => {
+    if (m.id !== after.shopperUid) tokens.push(...(m.data().fcmTokens || []));
+  });
+  await send(hid, [...new Set(tokens)], `${after.shopperName} part ${listName === "faire les courses" ? listName : "au magasin : " + listName}`,
+    "Il manque quelque chose ? Ajoute-le maintenant à la liste dans Tribu.", { screen: "courses" });
+});
+
 // ---------------------------------------------------------------- Agenda
 
 exports.onEventWrite = onDocumentWritten("households/{hid}/events/{eid}", async (event) => {

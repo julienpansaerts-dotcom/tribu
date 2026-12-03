@@ -10,7 +10,11 @@ protocol FamilyRemote: AnyObject {
     func saveGrowth(_ point: GrowthPoint, personId: String)
     func saveDocument(_ entry: IdentityDocument, personId: String)
     func deleteDocument(_ documentId: String, personId: String)
-    func addShopping(name: String, quantity: String?, origin: String?, urgent: Bool)
+    func addShoppingItem(_ item: ShoppingItem)
+    func updateShoppingItem(_ item: ShoppingItem)
+    func setShoppingTrip(_ trip: ShoppingTrip?)
+    func saveShoppingSettings(lists: [ShoppingList], aisleOrder: [String: [String]])
+    func rememberPrice(_ price: Double, for name: String)
     func setShopping(_ item: ShoppingItem, checked: Bool)
     func setShoppingUrgent(_ item: ShoppingItem, urgent: Bool)
     func updateShoppingQuantity(_ item: ShoppingItem, quantity: String)
@@ -36,6 +40,15 @@ final class FamilyStore {
     var people: [Person]
     var shopping: [ShoppingItem]
     var shopperName: String?
+    /// Courses en cours (qui est au magasin, depuis quand).
+    var shoppingTrip: ShoppingTrip? {
+        didSet { shopperName = shoppingTrip?.shopperName }
+    }
+    var shoppingLists: [ShoppingList] = ShoppingList.defaults
+    /// Ordre des rayons par liste (identifiants de rayons).
+    var aisleOrder: [String: [String]] = [:]
+    /// Derniers prix connus, par nom d'article simplifié.
+    var priceMemory: [String: Double] = [:]
     var reminders: [Reminder] = []
     var events: [FamilyEvent] = []
     var recipes: [Recipe] = []
@@ -272,12 +285,69 @@ final class FamilyStore {
 
     // MARK: - Courses
 
-    func addShopping(name: String, quantity: String?, origin: String? = nil, urgent: Bool = false) {
+    func addShopping(name: String, quantity: String?, origin: String? = nil, urgent: Bool = false,
+                     list: String? = nil, note: String = "", barcode: String = "", aisle: String = "") {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if urgent { post("a ajouté « \(trimmed) » en urgent aux courses", icon: "exclamationmark.circle") }
-        if let remote { remote.addShopping(name: trimmed, quantity: quantity, origin: origin, urgent: urgent); return }
-        shopping.insert(ShoppingItem(id: UUID().uuidString, name: trimmed, quantity: quantity, origin: origin, isUrgent: urgent), at: 0)
+        var item = ShoppingItem(id: UUID().uuidString, name: trimmed, quantity: quantity, origin: origin, isUrgent: urgent)
+        item.list = list ?? currentShoppingList
+        item.note = note
+        item.barcode = barcode
+        item.aisle = aisle
+        item.price = priceMemory[IngredientParser.normalize(trimmed)]
+        if let remote { remote.addShoppingItem(item); return }
+        shopping.insert(item, at: 0)
+    }
+
+    /// Liste ouverte à l'écran (mémorisée sur cet iPhone).
+    var currentShoppingList: String {
+        get { UserDefaults.standard.string(forKey: "tribu.shoppingList") ?? ShoppingList.defaultId }
+        set { UserDefaults.standard.set(newValue, forKey: "tribu.shoppingList") }
+    }
+
+    func updateShoppingItem(_ item: ShoppingItem) {
+        if let price = item.price { rememberPrice(price, for: item.name) }
+        if let remote { remote.updateShoppingItem(item); return }
+        guard let index = shopping.firstIndex(where: { $0.id == item.id }) else { return }
+        shopping[index] = item
+    }
+
+    func rememberPrice(_ price: Double, for name: String) {
+        let key = IngredientParser.normalize(name)
+        guard priceMemory[key] != price else { return }
+        if let remote { remote.rememberPrice(price, for: name); return }
+        priceMemory[key] = price
+    }
+
+    /// Ordre des rayons pour une liste.
+    func aisles(for list: String) -> [Aisle] {
+        let saved = (aisleOrder[list] ?? []).compactMap(Aisle.init(rawValue:))
+        return saved + Aisle.defaultOrder.filter { !saved.contains($0) }
+    }
+
+    func saveShoppingSettings(lists: [ShoppingList], aisleOrder newOrder: [String: [String]]) {
+        if let remote { remote.saveShoppingSettings(lists: lists, aisleOrder: newOrder); return }
+        shoppingLists = lists
+        aisleOrder = newOrder
+    }
+
+    /// « Je pars faire les courses » : les autres sont prévenus et voient qui est au magasin.
+    func startShopping(list: String) {
+        let trip = ShoppingTrip(shopperName: authorName, shopperUid: currentUid, list: list, since: .now)
+        if let remote { remote.setShoppingTrip(trip); return }
+        shoppingTrip = trip
+    }
+
+    func stopShopping() {
+        if let remote { remote.setShoppingTrip(nil); return }
+        shoppingTrip = nil
+    }
+
+    /// Vrai si c'est moi qui fais les courses en ce moment.
+    var iAmShopping: Bool {
+        guard let trip = shoppingTrip else { return false }
+        return trip.shopperUid == currentUid && (!currentUid.isEmpty || trip.shopperName == authorName)
     }
 
     /// Change la quantité d'un article (nil ou vide : sans quantité).
@@ -321,7 +391,7 @@ final class FamilyStore {
                     shopping[index].origin = [existing.origin, origin].compactMap { $0 }.joined(separator: " + ")
                 }
             } else {
-                addShopping(name: ingredient.name, quantity: ingredient.quantityText, origin: origin)
+                addShopping(name: ingredient.name, quantity: ingredient.quantityText, origin: origin, list: ShoppingList.defaultId)
             }
         }
         post("a ajouté \(ingredients.count) ingrédients de « \(origin) » aux courses", icon: "basket")
@@ -361,6 +431,10 @@ extension FamilyStore {
         people = []
         shopping = []
         shopperName = nil
+        shoppingTrip = nil
+        shoppingLists = ShoppingList.defaults
+        aisleOrder = [:]
+        priceMemory = [:]
         reminders = []
         events = []
         recipes = []
@@ -461,6 +535,13 @@ extension FamilyStore {
             ],
             shopperName: "Camille"
         )
+        store.shoppingTrip = ShoppingTrip(shopperName: "Camille", shopperUid: "camille-uid", list: ShoppingList.defaultId,
+                                          since: Date.now.addingTimeInterval(-12 * 60))
+        store.shopping[0].price = 3.49
+        store.shopping[2].price = 4.20
+        store.shopping[2].note = "Parmigiano Reggiano, pas le râpé"
+        store.shopping.append(ShoppingItem(id: "p1", name: "Dafalgan enfant", quantity: nil, origin: nil, list: "pharmacie"))
+        store.shopping.append(ShoppingItem(id: "b1", name: "Ampoules E27", quantity: "2", origin: nil, list: "brico", note: "Blanc chaud, 806 lm"))
         store.reminders = [
             Reminder(id: "r1", title: "Acheter du pain", dueAt: today(9), offsets: [30, 0], assigneeIds: ["alex"],
                      createdById: "camille", createdByName: "Camille"),
