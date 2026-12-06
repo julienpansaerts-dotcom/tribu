@@ -40,7 +40,7 @@ struct AlbumHomeView: View {
                 Group {
                     if let cover {
                         Color.clear.overlay {
-                            Image(uiImage: cover).resizable().scaledToFill()
+                            Image(uiImage: cover).resizable().scaledToFill().allowsHitTesting(false)
                         }
                     } else {
                         Rectangle().fill(Color(hex: 0xB8774A))
@@ -54,6 +54,7 @@ struct AlbumHomeView: View {
                 }
                 .frame(height: 340)
                 .clipped()
+                .contentShape(Rectangle())
                 .overlay(LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom))
 
                 VStack(alignment: .leading, spacing: 4) {
