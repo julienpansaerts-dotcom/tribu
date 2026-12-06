@@ -37,28 +37,92 @@ struct CuisineView: View {
 
 struct RecipeImage: View {
     let url: String
+    /// Recette d'origine : sa copie partagée est prioritaire, et une photo trouvée est partagée avec la tribu.
+    var recipeId: String? = nil
     var height: CGFloat = 120
     var corner: CGFloat = 12
+
+    @Environment(FamilyStore.self) private var store
+    @State private var image: UIImage?
+
+    private var recipe: Recipe? {
+        recipeId.flatMap { id in store.recipes.first { $0.id == id } }
+    }
+
+    private var photoPath: String { recipe?.photoPath ?? "" }
 
     var body: some View {
         Color(hex: 0xC98E5A)
             .frame(height: height)
             .overlay {
-                if let link = URL(string: url), !url.isEmpty {
-                    AsyncImage(url: link, transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
-                        switch phase {
-                        // La photo remplit la tuile et déborde avant d'être coupée : elle ne doit pas
-                        // capter les touchers, sinon elle masque les tuiles et les champs voisins.
-                        case .success(let image): image.resizable().scaledToFill().allowsHitTesting(false).transition(.opacity)
-                        default: Image(systemName: "fork.knife").font(.title2).foregroundStyle(.white.opacity(0.8))
-                        }
-                    }
+                if let image {
+                    // La photo remplit la tuile et déborde avant d'être coupée : elle ne doit pas
+                    // capter les touchers, sinon elle masque les tuiles et les champs voisins.
+                    Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false).transition(.opacity)
                 } else {
                     Image(systemName: "fork.knife").font(.title2).foregroundStyle(.white.opacity(0.8))
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .task(id: url + "|" + photoPath) { await load() }
+    }
+
+    private func show(_ found: UIImage) {
+        guard found !== image else { return }
+        withAnimation(.easeOut(duration: 0.3)) { image = found }
+    }
+
+    private func load() async {
+        let loader = PhotoLoader.shared
+        let path = photoPath
+
+        // 1. La copie partagée de la tribu : la même pour tout le monde.
+        if !path.isEmpty {
+            let key = "tribu:" + path
+            if let found = await loader.cached(key: key) { show(found); return }
+            if let remote = store.remote, let link = await remote.imageURL(path: path),
+               let found = await loader.image(key: key, url: link) {
+                show(found)
+                return
+            }
+        }
+
+        // 2. La photo du site de la recette.
+        let link = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty, let address = URL(string: link), address.scheme?.hasPrefix("http") == true else { return }
+        guard let found = await loader.image(key: address.absoluteString, url: address, referer: recipe?.url ?? "") else { return }
+        show(found)
+
+        // 3. Ce téléphone a pu la charger : on en garde une copie pour toute la tribu.
+        if path.isEmpty, let recipeId { await share(found, recipeId: recipeId) }
+    }
+
+    private func share(_ found: UIImage, recipeId: String) async {
+        guard let remote = store.remote, !RecipePhotoSharing.started(recipeId),
+              let data = found.jpegData(compressionQuality: 0.82) else { return }
+        // Un nom neuf à chaque envoi : une photo remplacée ne ressort jamais d'un ancien cache.
+        let name = "recipes/\(recipeId)-\(UUID().uuidString.prefix(8)).jpg"
+        guard let path = try? await remote.uploadImage(data, name: name) else {
+            RecipePhotoSharing.failed(recipeId)
+            return
+        }
+        await PhotoLoader.shared.remember(found, key: "tribu:" + path)
+        store.setRecipePhoto(recipeId: recipeId, path: path)
+    }
+}
+
+/// Évite d'envoyer deux fois la même photo quand elle apparaît à plusieurs endroits de l'écran.
+@MainActor
+enum RecipePhotoSharing {
+    private static var inProgress: Set<String> = []
+
+    static func started(_ recipeId: String) -> Bool {
+        !inProgress.insert(recipeId).inserted
+    }
+
+    static func failed(_ recipeId: String) {
+        inProgress.remove(recipeId)
     }
 }
 
@@ -186,7 +250,7 @@ struct RecipeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            RecipeImage(url: recipe.imageURL, height: 118, corner: min(theme.cornerRadius + 4, 16))
+            RecipeImage(url: recipe.imageURL, recipeId: recipe.id, height: 118, corner: min(theme.cornerRadius + 4, 16))
                 .overlay(alignment: .topTrailing) {
                     if recipe.favorite {
                         Image(systemName: "heart.fill").font(.caption).foregroundStyle(.white).padding(8)
@@ -224,7 +288,7 @@ struct RecipeDetailView: View {
         if let recipe = store.recipes.first(where: { $0.id == recipeId }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    RecipeImage(url: recipe.imageURL, height: 260, corner: 0)
+                    RecipeImage(url: recipe.imageURL, recipeId: recipe.id, height: 260, corner: 0)
                         .padding(.horizontal, -20)
                     Text(recipe.title).font(t.display(34))
                     HStack(spacing: 14) {
@@ -478,6 +542,10 @@ struct RecipeEditor: View {
         var recipe = existing ?? Recipe(title: "", createdByName: store.authorName)
         recipe.title = title.trimmingCharacters(in: .whitespaces)
         recipe.url = url
+        if recipe.imageURL != imageURL {
+            // Nouvelle photo : l'ancienne copie partagée ne correspond plus.
+            recipe.photoPath = ""
+        }
         recipe.imageURL = imageURL
         recipe.servings = servings
         recipe.totalMinutes = Int(minutes)
@@ -548,7 +616,7 @@ struct MenuWeekView: View {
             if let meal {
                 NavigationLink(value: store.recipes.first { $0.id == meal.recipeId } ?? Recipe(title: meal.title)) {
                     HStack(spacing: 12) {
-                        RecipeImage(url: meal.imageURL, height: 52, corner: 10).frame(width: 52)
+                        RecipeImage(url: meal.imageURL, recipeId: meal.recipeId, height: 52, corner: 10).frame(width: 52)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(meal.title).font(t.headline(16)).lineLimit(2).multilineTextAlignment(.leading)
                             Text("\(meal.servings) pers.\(meal.minutes > 0 ? " · \(meal.minutes) min" : "")")
@@ -625,7 +693,7 @@ struct RecipeChooser: View {
                             chosen = recipe
                         } label: {
                             HStack(spacing: 12) {
-                                RecipeImage(url: recipe.imageURL, height: 44, corner: 8).frame(width: 44)
+                                RecipeImage(url: recipe.imageURL, recipeId: recipe.id, height: 44, corner: 8).frame(width: 44)
                                 Text(recipe.title).foregroundStyle(theme.text)
                                 Spacer()
                                 if recipe.favorite { Image(systemName: "heart.fill").foregroundStyle(theme.accent) }

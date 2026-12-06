@@ -191,6 +191,14 @@ final class FamilyStore {
         self[keyPath: T.storePath] = list
     }
 
+    /// Enregistre l'emplacement de la copie partagée d'une photo de recette, sans toucher au reste de la fiche.
+    func setRecipePhoto(recipeId: String, path: String) {
+        if let index = recipes.firstIndex(where: { $0.id == recipeId }) {
+            recipes[index].photoPath = path
+        }
+        remote?.update(collection: Recipe.collection, id: recipeId, fields: ["photoPath": path])
+    }
+
     func delete<T: FamilyDocument>(_ item: T) {
         if let remote {
             remote.delete(collection: T.collection, id: item.id)
