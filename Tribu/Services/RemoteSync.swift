@@ -26,6 +26,8 @@ final class RemoteSync: FamilyRemote {
 
     private var household: DocumentReference { db.collection("households").document(householdId) }
     private var people: CollectionReference { household.collection("people") }
+    private var shoppingListDoc: DocumentReference { household.collection("lists").document("courses") }
+
     private var shoppingItems: CollectionReference {
         household.collection("lists").document("courses").collection("items")
     }
@@ -41,6 +43,25 @@ final class RemoteSync: FamilyRemote {
             self.store?.householdName = data["name"] as? String ?? "La tribu"
             let budgets = data["budgets"] as? [String: Any] ?? [:]
             self.store?.budgets = budgets.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+            let lists = (data["shoppingLists"] as? [[String: Any]] ?? []).compactMap(ShoppingList.init(data:))
+            self.store?.shoppingLists = lists.isEmpty ? ShoppingList.defaults : lists
+            self.store?.aisleOrder = data["aisleOrder"] as? [String: [String]] ?? [:]
+        })
+
+        // Document de la liste : qui fait les courses, derniers prix connus.
+        listeners.append(shoppingListDoc.addSnapshotListener { [weak self] snapshot, _ in
+            guard let self else { return }
+            let data = snapshot?.data() ?? [:]
+            if let name = data["shopperName"] as? String, !name.isEmpty,
+               let since = (data["shopperSince"] as? Timestamp)?.dateValue(),
+               Date.now.timeIntervalSince(since) < 3 * 3600 {
+                self.store?.shoppingTrip = ShoppingTrip(shopperName: name, shopperUid: data["shopperUid"] as? String ?? "",
+                                                        list: data["shopperList"] as? String ?? ShoppingList.defaultId, since: since)
+            } else {
+                self.store?.shoppingTrip = nil
+            }
+            let prices = data["prices"] as? [String: Any] ?? [:]
+            self.store?.priceMemory = prices.compactMapValues { ($0 as? NSNumber)?.doubleValue }
         })
 
         listeners.append(people.addSnapshotListener { [weak self] snapshot, _ in
@@ -139,19 +160,59 @@ final class RemoteSync: FamilyRemote {
         people.document(personId).updateData(["growth.\(point.id)": entry])
     }
 
-    func addShopping(name: String, quantity: String?, origin: String?, urgent: Bool) {
+    func addShoppingItem(_ item: ShoppingItem) {
+        var data = Self.shoppingData(item)
+        data["checked"] = false
+        data["urgentByUid"] = item.isUrgent ? uid : ""
+        data["urgentByName"] = item.isUrgent ? authorName : ""
+        data["addedBy"] = authorName
+        data["createdAt"] = FieldValue.serverTimestamp()
+        if let origin = item.origin, !origin.isEmpty { data["origin"] = origin }
+        shoppingItems.document(item.id).setData(data)
+    }
+
+    func updateShoppingItem(_ item: ShoppingItem) {
+        var data = Self.shoppingData(item)
+        if item.quantity == nil { data["quantity"] = FieldValue.delete() }
+        if item.price == nil { data["price"] = FieldValue.delete() }
+        shoppingItems.document(item.id).updateData(data)
+    }
+
+    /// Champs modifiables d'un article.
+    private static func shoppingData(_ item: ShoppingItem) -> [String: Any] {
         var data: [String: Any] = [
-            "name": name,
-            "checked": false,
-            "urgent": urgent,
-            "urgentByUid": urgent ? uid : "",
-            "urgentByName": urgent ? authorName : "",
-            "addedBy": authorName,
-            "createdAt": FieldValue.serverTimestamp(),
+            "name": item.name,
+            "urgent": item.isUrgent,
+            "list": item.list,
+            "aisle": item.aisle,
+            "note": item.note,
+            "photoPath": item.photoPath,
+            "barcode": item.barcode,
         ]
-        if let quantity, !quantity.isEmpty { data["quantity"] = quantity }
-        if let origin, !origin.isEmpty { data["origin"] = origin }
-        shoppingItems.addDocument(data: data)
+        if let quantity = item.quantity, !quantity.isEmpty { data["quantity"] = quantity }
+        if let price = item.price { data["price"] = price }
+        return data
+    }
+
+    func setShoppingTrip(_ trip: ShoppingTrip?) {
+        if let trip {
+            shoppingListDoc.setData([
+                "shopperName": trip.shopperName,
+                "shopperUid": trip.shopperUid,
+                "shopperList": trip.list,
+                "shopperSince": Timestamp(date: trip.since),
+            ], merge: true)
+        } else {
+            shoppingListDoc.setData(["shopperName": "", "shopperUid": "", "shopperSince": FieldValue.delete()], merge: true)
+        }
+    }
+
+    func rememberPrice(_ price: Double, for name: String) {
+        shoppingListDoc.setData(["prices": [IngredientParser.normalize(name): price]], merge: true)
+    }
+
+    func saveShoppingSettings(lists: [ShoppingList], aisleOrder: [String: [String]]) {
+        household.updateData(["shoppingLists": lists.map(\.data), "aisleOrder": aisleOrder])
     }
 
     func setShoppingUrgent(_ item: ShoppingItem, urgent: Bool) {
@@ -159,7 +220,13 @@ final class RemoteSync: FamilyRemote {
     }
 
     func updateShoppingQuantity(_ item: ShoppingItem, quantity: String) {
-        shoppingItems.document(item.id).updateData(["quantity": quantity])
+        var data: [String: Any] = [:]
+        if quantity.isEmpty {
+            data["quantity"] = FieldValue.delete()
+        } else {
+            data["quantity"] = quantity
+        }
+        shoppingItems.document(item.id).updateData(data)
     }
 
     func saveDocument(_ entry: IdentityDocument, personId: String) {
@@ -278,10 +345,16 @@ final class RemoteSync: FamilyRemote {
         return ShoppingItem(
             id: id,
             name: data["name"] as? String ?? "",
-            quantity: data["quantity"] as? String,
+            quantity: (data["quantity"] as? String).flatMap { $0.isEmpty ? nil : $0 },
             origin: data["origin"] as? String ?? addedBy.map { "Ajouté par \($0)" },
             isChecked: data["checked"] as? Bool ?? false,
-            isUrgent: data["urgent"] as? Bool ?? false
+            isUrgent: data["urgent"] as? Bool ?? false,
+            list: data["list"] as? String ?? ShoppingList.defaultId,
+            aisle: data["aisle"] as? String ?? "",
+            note: data["note"] as? String ?? "",
+            price: (data["price"] as? NSNumber)?.doubleValue,
+            photoPath: data["photoPath"] as? String ?? "",
+            barcode: data["barcode"] as? String ?? ""
         )
     }
 }

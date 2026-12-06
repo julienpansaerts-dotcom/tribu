@@ -269,6 +269,8 @@ struct Recipe: FamilyDocument {
     var url: String = ""
     var title: String
     var imageURL: String = ""
+    /// Copie de la photo dans le stockage de la tribu : tout le monde la voit, même si le site d'origine bloque.
+    var photoPath: String = ""
     var servings: Int = 4
     var totalMinutes: Int?
     var ingredients: [String] = []
@@ -301,6 +303,7 @@ struct Recipe: FamilyDocument {
         self.title = title
         url = data["url"] as? String ?? ""
         imageURL = data["imageURL"] as? String ?? ""
+        photoPath = data["photoPath"] as? String ?? ""
         servings = FS.int(data["servings"]) ?? 4
         totalMinutes = FS.int(data["totalMinutes"])
         ingredients = FS.strings(data["ingredients"])
@@ -316,6 +319,7 @@ struct Recipe: FamilyDocument {
             "url": url,
             "title": title,
             "imageURL": imageURL,
+            "photoPath": photoPath,
             "servings": servings,
             "totalMinutes": totalMinutes.map { NSNumber(value: $0) } ?? NSNull(),
             "ingredients": ingredients,

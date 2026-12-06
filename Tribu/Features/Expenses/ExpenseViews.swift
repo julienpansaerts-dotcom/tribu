@@ -190,6 +190,10 @@ struct ExpenseRow: View {
 /// Encodage d'une facture : scan, lecture automatique, paiement.
 struct ExpenseEditor: View {
     let existing: Expense?
+    /// Valeurs de départ pour une nouvelle dépense (ticket de caisse des courses…).
+    var prefill: Expense? = nil
+    /// Ouvre directement le scanner à l'arrivée.
+    var startScanning = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @Environment(FamilyStore.self) private var store
@@ -318,7 +322,14 @@ struct ExpenseEditor: View {
     }
 
     private func load() async {
-        guard let existing else { return }
+        guard let existing else {
+            if let prefill {
+                expense = prefill
+                if prefill.amount > 0 { amountText = IngredientParser.format(prefill.amount) }
+            }
+            if startScanning && DocumentScanner.isAvailable && image == nil { scanning = true }
+            return
+        }
         expense = existing
         amountText = IngredientParser.format(existing.amount)
         hasDue = existing.dueDate != nil
