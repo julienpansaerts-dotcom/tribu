@@ -172,6 +172,39 @@ enum RecipeImporter {
         return recipe
     }
 
+    /// Relit la page d'une recette pour retrouver le lien actuel de sa photo.
+    ///
+    /// Instagram et Facebook donnent des liens de photo signés qui expirent au bout de quelques jours :
+    /// la photo enregistrée à l'import finit par être refusée. La page, elle, donne toujours un lien frais.
+    /// Si la page ne répond pas à Safari, on se présente comme l'aperçu de liens de Facebook,
+    /// à qui ces sites donnent toujours la photo.
+    static func freshImageURL(forPage link: String, excluding stale: String) async -> String? {
+        guard let url = URL(string: link), url.scheme?.hasPrefix("http") == true else { return nil }
+        let safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        let preview = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+        let host = url.host()?.lowercased() ?? ""
+        // Instagram et Facebook montrent une page de connexion à Safari : l'aperçu de liens passe en premier.
+        let social = ["instagram.com", "facebook.com", "fb.watch", "threads.net"].contains { host.hasSuffix($0) }
+        for agent in social ? [preview, safari] : [safari, preview] {
+            var request = URLRequest(url: url, timeoutInterval: 20)
+            request.setValue(agent, forHTTPHeaderField: "User-Agent")
+            request.setValue("fr-BE,fr;q=0.9", forHTTPHeaderField: "Accept-Language")
+            guard let (data, _) = try? await URLSession.shared.data(for: request),
+                  let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { continue }
+            var probe = Recipe(url: link, title: "")
+            if let node = findRecipeNode(in: html) {
+                fill(&probe, from: node, base: url)
+            }
+            if probe.imageURL.isEmpty, let image = meta("og:image", in: html) {
+                probe.imageURL = URL(string: image, relativeTo: url)?.absoluteString ?? image
+            }
+            // Écarte le lien périmé et les logos génériques d'une page de connexion.
+            let image = probe.imageURL
+            if !image.isEmpty, image != stale, !image.contains("rsrc.php") { return image }
+        }
+        return nil
+    }
+
     // MARK: JSON-LD
 
     private static func findRecipeNode(in html: String) -> [String: Any]? {

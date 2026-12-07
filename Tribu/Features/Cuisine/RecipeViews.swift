@@ -90,25 +90,40 @@ struct RecipeImage: View {
 
         // 2. La photo du site de la recette.
         let link = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !link.isEmpty, let address = URL(string: link), address.scheme?.hasPrefix("http") == true else { return }
-        guard let found = await loader.image(key: address.absoluteString, url: address, referer: recipe?.url ?? "") else { return }
-        show(found)
+        if let address = URL(string: link), address.scheme?.hasPrefix("http") == true,
+           let found = await loader.image(key: address.absoluteString, url: address, referer: recipe?.url ?? "") {
+            show(found)
+            // 3. Ce téléphone a pu la charger : on en garde une copie pour toute la tribu.
+            if path.isEmpty, let recipeId { await share(found, recipeId: recipeId) }
+            return
+        }
 
-        // 3. Ce téléphone a pu la charger : on en garde une copie pour toute la tribu.
-        if path.isEmpty, let recipeId { await share(found, recipeId: recipeId) }
+        // 4. Lien de photo périmé (Instagram, Facebook…) : on relit la page de la recette pour en obtenir un neuf.
+        guard path.isEmpty, let recipeId, let page = recipe?.url, !page.isEmpty,
+              RecipePhotoSharing.shouldRefresh(recipeId),
+              let fresh = await RecipeImporter.freshImageURL(forPage: page, excluding: link),
+              let address = URL(string: fresh),
+              let found = await loader.image(key: address.absoluteString, url: address, referer: page) else { return }
+        show(found)
+        await share(found, recipeId: recipeId, imageURL: fresh)
     }
 
-    private func share(_ found: UIImage, recipeId: String) async {
-        guard let remote = store.remote, !RecipePhotoSharing.started(recipeId),
-              let data = found.jpegData(compressionQuality: 0.82) else { return }
+    private func share(_ found: UIImage, recipeId: String, imageURL: String? = nil) async {
+        guard let remote = store.remote else {
+            // Mode démo : rien à envoyer, on garde seulement le lien neuf.
+            if let imageURL { store.setRecipePhoto(recipeId: recipeId, imageURL: imageURL) }
+            return
+        }
+        guard !RecipePhotoSharing.started(recipeId), let data = found.jpegData(compressionQuality: 0.82) else { return }
         // Un nom neuf à chaque envoi : une photo remplacée ne ressort jamais d'un ancien cache.
         let name = "recipes/\(recipeId)-\(UUID().uuidString.prefix(8)).jpg"
         guard let path = try? await remote.uploadImage(data, name: name) else {
             RecipePhotoSharing.failed(recipeId)
+            if let imageURL { store.setRecipePhoto(recipeId: recipeId, imageURL: imageURL) }
             return
         }
         await PhotoLoader.shared.remember(found, key: "tribu:" + path)
-        store.setRecipePhoto(recipeId: recipeId, path: path)
+        store.setRecipePhoto(recipeId: recipeId, path: path, imageURL: imageURL)
     }
 }
 
@@ -119,6 +134,13 @@ enum RecipePhotoSharing {
 
     static func started(_ recipeId: String) -> Bool {
         !inProgress.insert(recipeId).inserted
+    }
+
+    private static var refreshed: Set<String> = []
+
+    /// Une seule relecture de la page par recette et par lancement de l'app.
+    static func shouldRefresh(_ recipeId: String) -> Bool {
+        refreshed.insert(recipeId).inserted
     }
 
     static func failed(_ recipeId: String) {
